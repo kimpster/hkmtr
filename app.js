@@ -61,7 +61,8 @@ const LINES = {
     ["SUN","Sunny Bay","欣澳"], ["DIS","Disneyland Resort","迪士尼"]] },
 };
 
-/* Direction termini, used for tab labels when no live trains are listed. */
+/* Direction termini: column labels when no live trains are listed, and how
+ * the arriving-only side of a terminal station is recognised. */
 const DIR_DESTS = {
   AEL: { UP: ["AIR","AWE"], DOWN: ["HOK"] },
   TCL: { UP: ["TUC"],       DOWN: ["HOK"] },
@@ -80,8 +81,7 @@ const STR = {
   pageTitle:   ["HK Next Train — Live MTR arrivals", "港鐵下一班車 — 實時到站時間"],
   appTitle:    ["Next Train", "下一班車"],
   station:     ["Station", "車站"],
-  linesNav:    ["Line", "路綫"],
-  dirNav:      ["Direction", "方向"],
+  linesNav:    ["Lines serving this station", "經此站的路綫"],
   refreshNow:  ["Refresh now", "立即刷新"],
   to:          ["To ", "往"],
   departing:   ["Departing", "即將開出"],
@@ -90,11 +90,10 @@ const STR = {
   depSuffix:   ["", " 開出"],
   viaRac:      ["via Racecourse", "經馬場"],
   arrival:     ["Arrival", "到站"],
-  emptyTitle:  ["No upcoming trains listed", "暫無即將到站班次"],
-  emptySub:    ["Train service may have ended for the night, or no timetable is currently available for this direction.",
-                "列車服務可能已於今晚結束，或此方向暫時沒有班次。"],
-  connecting:  ["Connecting to the Next Train API…", "正在連接港鐵實時班次資料…"],
+  loading:     ["Loading…", "載入中…"],
   noTimetable: ["No timetable available", "暫無時間表"],
+  noTrains:    ["No trains listed", "暫無班次"],
+  noTrainsSub: ["Service may have ended for the night.", "列車服務可能已於今晚結束。"],
   updated:     ["Updated", "更新"],
   hkt:         ["HKT", "港時"],
   onTime:      ["On time", "準點"],
@@ -109,22 +108,25 @@ const API = "https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php";
 const REFRESH_MS = 60000;
 const STORE_KEY = "hknexttrain.state.v1";
 
-/* Any station code -> [en, tc], across all lines (dest codes may sit on
- * another line than the one being viewed). */
-const STATION_INFO = {};
-for (const l of Object.values(LINES))
-  for (const [code, en, tc] of l.stations) STATION_INFO[code] = [en, tc];
+/* Every station code -> names and the lines serving it. Destination codes may
+ * sit on another line than the one being viewed. */
+const STATIONS = {};
+for (const [code, line] of Object.entries(LINES))
+  for (const [sta, en, tc] of line.stations)
+    (STATIONS[sta] ??= { en, tc, lines: [] }).lines.push(code);
+const stationLines = (sta) => (STATIONS[sta] ? STATIONS[sta].lines : []);
+const lineServes = (line, sta) => stationLines(sta).includes(line);
 
 const $ = (sel) => document.querySelector(sel);
 const els = {
-  chips: $("#lineChips"), station: $("#station"), tabs: $("#tabs"),
-  list: $("#list"), banners: $("#banners"), status: $("#status"),
-  statusText: $("#statusText"), refresh: $("#refresh"), progress: $("#refreshProgress"),
+  station: $("#station"), chips: $("#lineChips"), board: $("#board"),
+  banners: $("#banners"), statusText: $("#statusText"),
+  refresh: $("#refresh"), progress: $("#refreshProgress"),
   langEn: $("#langEn"), langTc: $("#langTc"), staLabel: $(".staLabel"),
 };
 
 const state = {
-  line: "AEL", sta: "TSY", dir: "DOWN", lang: "en",
+  sta: "TSY", line: "AEL", lang: "en",
   trains: { UP: [], DOWN: [] },
   specialUrl: null, isdelay: "N",
   serverOffsetMs: 0,   // Date.now() - serverTime, so countdowns ignore clock skew
@@ -133,7 +135,10 @@ const state = {
 };
 
 const T = (key) => STR[key][state.lang === "tc" ? 1 : 0];
-const stationName = (code) => (STATION_INFO[code] || [code, code])[state.lang === "tc" ? 1 : 0];
+function stationName(code) {
+  const s = STATIONS[code];
+  return s ? (state.lang === "tc" ? s.tc : s.en) : code;
+}
 const lineName = (code) => LINES[code].name[state.lang === "tc" ? 1 : 0];
 
 /* ---------- time helpers (API times are Hong Kong wall time) ---------- */
@@ -154,115 +159,82 @@ function fmtCountdown(ms) {
 
 /* ---------- state persistence ---------- */
 
-function defaultDir(line) {
-  return (DIR_DESTS[line].DOWN || []).includes("HOK") ? "DOWN" : "UP";
-}
-
 function saveState() {
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ line: state.line, sta: state.sta, dir: state.dir, lang: state.lang }));
+    localStorage.setItem(STORE_KEY, JSON.stringify({ sta: state.sta, line: state.line, lang: state.lang }));
   } catch {}
-  const hash = `#${state.line}/${state.sta}/${state.dir}`;
+  const hash = `#${state.sta}/${state.line}`;
   if (location.hash !== hash) history.replaceState(null, "", hash);
 }
 
 function restoreState() {
-  let s = null;
-  try { s = JSON.parse(localStorage.getItem(STORE_KEY)); } catch {}
-  const m = (location.hash.match(/^#([A-Z]+)\/([A-Z]+)\/(UP|DOWN)$/));
-  if (m) s = { line: m[1], sta: m[2], dir: m[3] };
-  if (s && LINES[s.line] && LINES[s.line].stations.some(([c]) => c === s.sta)) {
-    state.line = s.line;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch {}
+  let s = saved;
+  let m = location.hash.match(/^#([A-Z]+)\/([A-Z]+)$/);
+  // Links from before the station-first layout were #LINE/STA/DIR.
+  const old = location.hash.match(/^#([A-Z]+)\/([A-Z]+)\/(?:UP|DOWN)$/);
+  if (!m && old && LINES[old[1]]) m = [old[0], old[2], old[1]];
+  if (m) s = { sta: m[1], line: m[2], lang: saved?.lang };
+  if (s && STATIONS[s.sta]) {
     state.sta = s.sta;
-    state.dir = s.dir === "UP" ? "UP" : "DOWN";
-    if (s.lang === "tc" || s.lang === "en") state.lang = s.lang;
-  } else {
-    state.dir = defaultDir(state.line);
-    state.lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "tc" : "en";
+    if (lineServes(s.line, s.sta)) state.line = s.line;
   }
+  if (s?.lang === "tc" || s?.lang === "en") state.lang = s.lang;
+  else state.lang = (navigator.language || "").toLowerCase().startsWith("zh") ? "tc" : "en";
+  if (!lineServes(state.line, state.sta)) state.line = stationLines(state.sta)[0];
 }
 
 /* ---------- rendering ---------- */
 
-function renderChips() {
-  els.chips.innerHTML = "";
-  for (const [code, line] of Object.entries(LINES)) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "chip" + (code === state.line ? " active" : "");
-    b.style.setProperty("--line", line.color);
-    b.setAttribute("aria-pressed", code === state.line);
-    b.textContent = lineName(code);
-    b.title = lineName(code);
-    b.onclick = () => {
-      if (state.line === code) return;
-      state.line = code;
-      state.sta = line.stations[0][0];
-      state.dir = defaultDir(code);
-      renderChips();
-      renderStations();
-      renderTabs();
-      saveState();
-      fetchSchedule(true);
-    };
-    els.chips.appendChild(b);
-  }
-  const active = els.chips.querySelector(".chip.active");
-  active?.scrollIntoView({ inline: "center", block: "nearest", behavior: "instant" });
-}
-
 function renderStations() {
+  const tc = state.lang === "tc";
+  const codes = Object.keys(STATIONS).sort((a, b) =>
+    stationName(a).localeCompare(stationName(b), tc ? "zh-Hant" : "en"));
   els.station.innerHTML = "";
-  for (const [code, en, tc] of LINES[state.line].stations) {
+  for (const code of codes) {
     const o = document.createElement("option");
     o.value = code;
-    o.textContent = state.lang === "tc" ? tc : en;
+    o.textContent = stationName(code);
     els.station.append(o);
   }
   els.station.value = state.sta;
 }
 
-function dirLabel(dir) {
-  const live = [...new Set(state.trains[dir].map((t) => t.dest))];
-  const codes = live.length ? live : DIR_DESTS[state.line][dir];
-  return codes.map(stationName).join(" / ");
-}
-
-/* A direction whose every destination is the station itself lists arrivals
- * into a terminus, not departures from it — hide it (e.g. the Hong Kong–bound
- * side while at Hong Kong station). */
-function dirHidden(dir) {
-  const live = [...new Set(state.trains[dir].map((t) => t.dest))];
-  const dests = live.length ? live : DIR_DESTS[state.line][dir];
-  return dests.length > 0 && dests.every((c) => c === state.sta);
-}
-
-function renderTabs() {
-  els.tabs.innerHTML = "";
-  const visible = ["UP", "DOWN"].filter((d) => !dirHidden(d));
-  if (visible.length && !visible.includes(state.dir)) {
-    state.dir = visible[0];
-    saveState();
-  }
-  for (const dir of visible) {
+/* Only the lines that serve the chosen station. */
+function renderChips() {
+  els.chips.innerHTML = "";
+  for (const code of stationLines(state.sta)) {
     const b = document.createElement("button");
     b.type = "button";
-    b.className = "tab" + (dir === state.dir ? " active" : "");
-    b.style.setProperty("--line", LINES[state.line].color);
-    b.setAttribute("role", "tab");
-    b.setAttribute("aria-selected", dir === state.dir);
-    b.innerHTML = `<span class="dirArrow">${dir === "UP" ? "▲" : "▼"}</span><span class="dirName"></span>`;
-    b.querySelector(".dirName").textContent = T("to") + dirLabel(dir);
-    b.title = b.querySelector(".dirName").textContent;
+    b.className = "chip" + (code === state.line ? " active" : "");
+    b.style.setProperty("--line", LINES[code].color);
+    b.setAttribute("aria-pressed", code === state.line);
+    b.textContent = lineName(code);
     b.onclick = () => {
-      if (state.dir === dir) return;
-      state.dir = dir;
-      renderTabs();
-      renderTrains();
-      saveState();
+      if (state.line === code) return;
+      state.line = code;
+      renderChips();
+      reloadBoard();
     };
-    els.tabs.appendChild(b);
+    els.chips.appendChild(b);
   }
+}
+
+/* A direction that only runs into this station (the Hong Kong–bound side
+ * while at Hong Kong) has no departures to show. */
+function dirHidden(dir) {
+  const live = [...new Set(state.trains[dir].map((t) => t.dest))];
+  if (live.length) return live.every((c) => c === state.sta);
+  return DIR_DESTS[state.line][dir].includes(state.sta);
+}
+
+/* Column heading. When several short-workings are listed (East Rail) the
+ * termini name the direction and each card carries its own destination. */
+function dirLabel(dir, trains) {
+  const live = [...new Set(trains.map((t) => t.dest))];
+  const codes = live.length >= 1 && live.length <= 2 ? live : DIR_DESTS[state.line][dir];
+  return codes.map(stationName).join(" / ");
 }
 
 function badge(text, cls) {
@@ -272,58 +244,35 @@ function badge(text, cls) {
   return s;
 }
 
-function renderTrains() {
-  const line = LINES[state.line];
-  const trains = state.trains[state.dir]
-    .filter((t) => t.time && t.dest !== state.sta)
-    .sort((a, b) => Number(a.seq) - Number(b.seq));
+function trainCard(t, showDest) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.dataset.eta = String(parseHKT(t.time));
 
-  els.list.innerHTML = "";
-  if (!state.ok) {
-    els.list.appendChild(emptyCard(
-      state.message ? T("noTimetable") : T("connecting"),
-      state.message || undefined));
-    return;
-  }
-  if (!trains.length) {
-    els.list.appendChild(emptyCard(T("emptyTitle"), T("emptySub")));
-    return;
-  }
+  const cd = document.createElement("div");
+  cd.className = "countdown";
+  cd.textContent = fmtCountdown(Number(card.dataset.eta) - serverNow());
+  card.appendChild(cd);
 
-  for (const t of trains) {
-    const eta = parseHKT(t.time);
-    const card = document.createElement("article");
-    card.className = "card";
-    card.style.setProperty("--line", line.color);
-    card.dataset.eta = String(eta);
-
-    const left = document.createElement("div");
-    left.className = "cardLeft";
-
-    const cd = document.createElement("div");
-    cd.className = "countdown";
-    cd.textContent = fmtCountdown(eta - serverNow());
-    left.appendChild(cd);
-
+  // Only when the column mixes destinations; its heading names the direction.
+  if (showDest) {
     const dest = document.createElement("div");
     dest.className = "dest";
-    dest.appendChild(badge(
-      state.lang === "tc"
-        ? `${t.plat || "—"}${T("platform")}`
-        : `${T("platform")} ${t.plat || "—"}`));
-    dest.appendChild(document.createTextNode(T("to") + stationName(t.dest)));
-    if (state.line === "EAL" && t.route === "RAC") dest.appendChild(badge(T("viaRac"), "soft"));
-    left.appendChild(dest);
-
-    const right = document.createElement("div");
-    right.className = "cardRight";
-    right.appendChild(badge(`${T("dep")}${t.time.slice(11, 16)}${T("depSuffix")}`));
-    if (state.line === "EAL" && t.timetype === "A") right.appendChild(badge(T("arrival"), "soft"));
-
-    card.append(left, right);
-    els.list.appendChild(card);
+    dest.textContent = T("to") + stationName(t.dest);
+    card.appendChild(dest);
   }
-  tickCountdowns();
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.appendChild(badge(
+    state.lang === "tc"
+      ? `${t.plat || "—"}${T("platform")}`
+      : `${T("platform")} ${t.plat || "—"}`));
+  if (state.line === "EAL" && t.route === "RAC") meta.appendChild(badge(T("viaRac"), "soft"));
+  if (state.line === "EAL" && t.timetype === "A") meta.appendChild(badge(T("arrival"), "soft"));
+  meta.appendChild(badge(`${T("dep")}${t.time.slice(11, 16)}${T("depSuffix")}`, "time"));
+  card.appendChild(meta);
+  return card;
 }
 
 function emptyCard(title, sub) {
@@ -335,9 +284,44 @@ function emptyCard(title, sub) {
   return d;
 }
 
+/* One column per direction that departs from this station. */
+function renderBoard() {
+  document.documentElement.style.setProperty("--line", LINES[state.line].color);
+  const dirs = ["UP", "DOWN"].filter((d) => !dirHidden(d));
+  const columns = state.ok && dirs.length > 0;
+  els.board.className = "board" + (dirs.length < 2 ? " single" : "") + (columns ? "" : " flat");
+  els.board.innerHTML = "";
+
+  if (!columns) {
+    els.board.appendChild(emptyCard(
+      state.message ? T("noTimetable") : state.ok ? T("noTrains") : T("loading"),
+      state.message || (state.ok ? T("noTrainsSub") : undefined)));
+    return;
+  }
+
+  for (const dir of dirs) {
+    const trains = state.trains[dir]
+      .filter((t) => t.time && t.dest !== state.sta)
+      .sort((a, b) => Number(a.seq) - Number(b.seq));
+
+    const h = document.createElement("h2");
+    h.className = "colHead";
+    h.textContent = T("to") + dirLabel(dir, trains);
+    els.board.appendChild(h);
+
+    const cards = document.createElement("div");
+    cards.className = "cards";
+    if (!trains.length) cards.appendChild(emptyCard(T("noTrains"), T("noTrainsSub")));
+    const multiDest = new Set(trains.map((t) => t.dest)).size > 1;
+    for (const t of trains) cards.appendChild(trainCard(t, multiDest));
+    els.board.appendChild(cards);
+  }
+  tickCountdowns();
+}
+
 function tickCountdowns() {
   const now = serverNow();
-  for (const cd of els.list.querySelectorAll(".countdown")) {
+  for (const cd of els.board.querySelectorAll(".countdown")) {
     const card = cd.closest(".card");
     const remaining = Number(card.dataset.eta) - now;
     const v = fmtCountdown(remaining);
@@ -395,16 +379,14 @@ function applyLang() {
   document.querySelector("h1").textContent = T("appTitle");
   els.staLabel.textContent = T("station");
   els.chips.setAttribute("aria-label", T("linesNav"));
-  els.tabs.setAttribute("aria-label", T("dirNav"));
   els.station.setAttribute("aria-label", T("station"));
   els.refresh.setAttribute("aria-label", T("refreshNow"));
   els.refresh.title = T("refreshNow");
   els.langEn.classList.toggle("active", !tc);
   els.langTc.classList.toggle("active", tc);
-  renderChips();
   renderStations();
-  renderTabs();
-  renderTrains();
+  renderChips();
+  renderBoard();
   renderBanners();
   renderStatus();
 }
@@ -412,18 +394,19 @@ function applyLang() {
 /* ---------- data ---------- */
 
 let refreshTimer = null;
-let fetching = false;
+let inFlight = null;   // AbortController of the request that owns the board
 
 async function fetchSchedule(manual) {
-  if (fetching) return;
-  fetching = true;
+  clearTimeout(refreshTimer);
+  inFlight?.abort();   // a newer selection always wins
+  const ctl = new AbortController();
+  inFlight = ctl;
+  const to = setTimeout(() => ctl.abort(), 10000);
   if (manual) els.refresh.classList.add("spin");
   try {
-    const ctl = new AbortController();
-    const to = setTimeout(() => ctl.abort(), 10000);
     const res = await fetch(`${API}?line=${state.line}&sta=${state.sta}&lang=${state.lang}`, { signal: ctl.signal, cache: "no-store" });
-    clearTimeout(to);
     const json = await res.json();
+    if (ctl !== inFlight) return;   // superseded while in flight
 
     const entry = (json.data || {})[`${state.line}-${state.sta}`] || {};
     state.trains = { UP: entry.UP || [], DOWN: entry.DOWN || [] };
@@ -434,18 +417,21 @@ async function fetchSchedule(manual) {
     state.ok = json.status === 1 || !!(entry.UP || entry.DOWN);
     state.message = json.status !== 1 ? (json.message || "") : "";
 
-    renderTabs();       // tab labels use live destinations
-    renderTrains();
+    renderBoard();
     renderBanners();
     renderStatus();
     restartProgress();
     scheduleRefresh();
   } catch (e) {
+    if (ctl !== inFlight) return;
     renderStatus(true);
     scheduleRefresh(5000);
   } finally {
-    fetching = false;
-    els.refresh.classList.remove("spin");
+    clearTimeout(to);
+    if (ctl === inFlight) {
+      inFlight = null;
+      els.refresh.classList.remove("spin");
+    }
   }
 }
 
@@ -460,12 +446,24 @@ function restartProgress() {
   els.progress.style.animation = "";
 }
 
+/* Station or line changed: drop the old trains and load the new selection. */
+function reloadBoard() {
+  state.trains = { UP: [], DOWN: [] };
+  state.ok = false;
+  state.message = "";
+  renderBoard();
+  saveState();
+  fetchSchedule(false);
+}
+
 /* ---------- wiring ---------- */
 
 els.station.addEventListener("change", () => {
   state.sta = els.station.value;
-  saveState();
-  fetchSchedule(true);
+  // Keep the current line if it also serves the new station.
+  if (!lineServes(state.line, state.sta)) state.line = stationLines(state.sta)[0];
+  renderChips();
+  reloadBoard();
 });
 
 els.refresh.addEventListener("click", () => fetchSchedule(true));

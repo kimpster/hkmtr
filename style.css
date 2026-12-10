@@ -124,42 +124,12 @@ h1 {
 .spin svg { animation: rot 0.8s linear infinite; }
 @keyframes rot { to { transform: rotate(360deg); } }
 
-/* line chips */
-.chips {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding: 2px 0 10px;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-.chips::-webkit-scrollbar { display: none; }
-
-.chip {
-  flex: none;
-  min-height: 36px;
-  padding: 8px 13px;
-  border: 1.5px solid color-mix(in srgb, var(--line) 55%, transparent);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text);
-  font: 600 13px/1 inherit;
-  letter-spacing: 0.2px;
-  cursor: pointer;
-}
-.chip.active {
-  background: var(--line);
-  border-color: var(--line);
-  color: #fff;
-}
-.chip:not(.active):active { background: var(--surface2); }
-
 /* station picker */
 .staRow {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-bottom: 10px;
+  padding: 4px 0 10px;
 }
 .staLabel {
   font-size: 12px;
@@ -185,39 +155,35 @@ h1 {
   font: 600 16px inherit;
 }
 
-/* direction tabs */
-.tabs {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-  padding-bottom: 10px;
-}
-.tab {
+/* line chips: only the lines serving the chosen station */
+.chips {
   display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid var(--track);
-  border-radius: 12px;
-  background: var(--surface);
-  color: var(--muted);
-  font: 600 13.5px/1.2 inherit;
-  cursor: pointer;
-  min-width: 0;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 0 0 10px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
 }
-.tab .dirArrow { color: var(--line); font-size: 10px; flex: none; }
-.tab .dirName {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.tab.active {
-  border-color: color-mix(in srgb, var(--line) 65%, transparent);
-  background: color-mix(in srgb, var(--line) 14%, var(--surface));
+.chips::-webkit-scrollbar { display: none; }
+
+.chip {
+  flex: none;
+  min-height: 36px;
+  padding: 8px 13px;
+  border: 1.5px solid color-mix(in srgb, var(--line) 55%, transparent);
+  border-radius: 999px;
+  background: transparent;
   color: var(--text);
+  font: 600 13px/1 inherit;
+  letter-spacing: 0.2px;
+  cursor: pointer;
 }
-.tab:active { transform: scale(0.985); }
+.chip.active {
+  background: var(--line);
+  border-color: var(--line);
+  color: #fff;
+}
+.chip:not(.active):active { background: var(--surface2); }
 
 /* auto-refresh progress */
 .refreshTrack {
@@ -239,7 +205,7 @@ h1 {
 
 /* ---------- banners ---------- */
 
-.banners { padding: 10px 14px 0; }
+.banners { padding: 10px 12px 0; }
 .banner {
   padding: 10px 12px;
   border-radius: 12px;
@@ -250,87 +216,113 @@ h1 {
 .banner.info { background: var(--surface); color: var(--muted); }
 .banner a { color: var(--text); font-weight: 600; }
 
-/* ---------- train cards ---------- */
+/* ---------- departure board: one column per direction ---------- */
 
-.list {
-  padding: 10px 14px calc(20px + var(--sab) + 58px);
+.board {
   display: grid;
-  gap: 10px;
-  max-width: 560px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-areas: "h1 h2" "c1 c2";
+  gap: 8px;
+  padding: 10px 12px calc(20px + var(--sab) + 58px);
+  max-width: 640px;
   margin: 0 auto;
-  width: 100%;
+}
+/* a terminal station has only one direction to show */
+.board.single { grid-template-columns: minmax(0, 1fr); grid-template-areas: "h1" "c1"; }
+/* loading / error notice spans the full width */
+.board.flat { display: block; }
+.board > :nth-child(1) { grid-area: h1; }
+.board > :nth-child(2) { grid-area: c1; }
+.board > :nth-child(3) { grid-area: h2; }
+.board > :nth-child(4) { grid-area: c2; }
+
+.colHead {
+  margin: 0;
+  padding: 0 2px 6px;
+  border-bottom: 2px solid var(--line);
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.cards {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
 }
 
 .card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 16px;
+  min-width: 0;
+  padding: 11px 11px 11px 12px;
   background: var(--surface);
   border: 1px solid var(--track);
-  border-left: 5px solid var(--line);
-  border-radius: var(--radius);
+  border-left: 4px solid var(--line);
+  border-radius: 14px;
 }
+/* the next train in each column */
 .card:first-child {
-  background: color-mix(in srgb, var(--line) 10%, var(--surface));
+  background: color-mix(in srgb, var(--line) 12%, var(--surface));
   border-color: color-mix(in srgb, var(--line) 45%, var(--track));
-  border-left: 5px solid var(--line);
+  border-left-color: var(--line);
 }
-
 .card.gone { opacity: 0.35; }
 
-.cardLeft { min-width: 0; }
-
 .countdown {
-  font-size: 38px;
+  font-size: clamp(28px, 9.5vw, 38px);
   font-weight: 800;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.3px;
   line-height: 1.1;
 }
-.countdown.now { color: var(--line); font-size: 30px; }
-
-.dest {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 14px;
-  font-weight: 600;
+.countdown.now {
+  font-size: clamp(17px, 5.6vw, 22px);
+  color: color-mix(in srgb, var(--line) 75%, var(--text));
 }
 
-.cardRight {
+/* only on cards in a column that mixes destinations */
+.dest {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.meta {
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .badge {
-  padding: 4px 9px;
-  border-radius: 8px;
+  padding: 3px 7px;
+  border-radius: 7px;
   background: color-mix(in srgb, var(--line) 18%, transparent);
   color: color-mix(in srgb, var(--line) 70%, var(--text));
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 700;
   white-space: nowrap;
 }
 .badge.soft { background: var(--surface2); color: var(--muted); }
+.badge.time { margin-left: auto; padding: 0; background: none; color: var(--muted); font-size: 12px; }
 
-/* empty / error states */
+/* empty / loading states */
 .empty {
-  padding: 40px 20px;
+  padding: 22px 12px;
   text-align: center;
   color: var(--muted);
   border: 1.5px dashed var(--track);
-  border-radius: var(--radius);
+  border-radius: 14px;
 }
-.emptyTitle { font-size: 16px; font-weight: 700; color: var(--text); }
-.emptySub { margin-top: 6px; font-size: 13.5px; }
+.emptyTitle { font-size: 15px; font-weight: 700; color: var(--text); }
+.emptySub { margin-top: 4px; font-size: 12.5px; }
+.board.flat .empty { padding: 40px 20px; }
 
 /* ---------- status bar ---------- */
 
@@ -352,7 +344,8 @@ h1 {
   font-size: 12.5px;
   color: var(--muted);
 }
-#statusText { font-weight: 600; min-width: 0; }
+/* keep-all stops Chinese text breaking mid-word (CJK otherwise wraps anywhere) */
+#statusText { font-weight: 600; min-width: 0; word-break: keep-all; }
 #statusText.err { color: var(--err); }
 .statusMeta { flex: none; color: var(--faint); font-size: 11.5px; }
 @media (max-width: 380px) { .statusMeta { display: none; } }

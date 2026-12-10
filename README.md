@@ -5,23 +5,29 @@ official [data.gov.hk Next Train API](https://data.gov.hk/en-data/dataset/mtr-da
 (`rt.data.gov.hk/v1/transport/mtr/getSchedule.php`). Pure static files —
 no build step, no dependencies — ready to serve from GitHub Pages.
 
-It opens on **Airport Express (AEL) from Tsing Yi (TSY) towards Hong Kong (HOK)**,
-and any other line/station/direction can be picked from the controls.
+It opens on **Tsing Yi (TSY) on the Airport Express (AEL)**, with the next
+trains towards Hong Kong and towards AsiaWorld-Expo side by side. Pick any
+other station and the lines serving it become available to switch between.
 
 ## Features
 
+- Station-first: choose your station from all ~100 MTR stations; only the
+  lines serving it are offered
+- Two-column departure board, one column per direction, each headed by its
+  destination; terminal stations show a single column
 - All 10 heavy-rail lines and every station code from the official
   [Next Train API data dictionary](https://opendata.mtr.com.hk/doc/Next_Train_DataDictionary_v1.7.pdf)
 - English / Traditional Chinese toggle (official MTR names, `lang` passed
   through to the API; auto-detected from your browser language)
-- Direction tabs with live destination labels (e.g. *To Hong Kong*), including
-  EAL extras: *via Racecourse* and arrival/departure indicators
+- Live destination headings (e.g. *To Hong Kong*); where a direction mixes
+  destinations (East Rail) each card names its own, including EAL extras:
+  *via Racecourse* and arrival/departure indicators
 - Ticking `m:ss` countdowns that stay accurate against the server clock
   (handles device clock skew and non-HK timezones)
 - Auto-refresh every minute, paused while the tab is hidden; manual refresh button
 - Delay and special-service-arrangement banners straight from the API
-- Shareable URLs via the hash, e.g. `#AEL/TSY/DOWN`, plus localStorage memory
-  of your last view
+- Shareable URLs via the hash, e.g. `#TSY/AEL` (station, then line), plus
+  localStorage memory of your last view; older `#AEL/TSY/DOWN` links still work
 - Installable PWA (manifest + icons), dark/light themes, safe-area aware
 
 ## Run locally
