@@ -22,8 +22,12 @@ other station and the lines serving it become available to switch between.
 - Live destination headings (e.g. *To Hong Kong*); where a direction mixes
   destinations (East Rail) each card names its own, including EAL extras:
   *via Racecourse* and arrival/departure indicators
-- Ticking `m:ss` countdowns that stay accurate against the server clock
-  (handles device clock skew and non-HK timezones)
+- Ticking countdowns that stay accurate against the server clock (handles
+  device clock skew and non-HK timezones), shown with the departure time at a
+  matching size on identical cards; the next train in each direction stands out
+  and later ones are quieter
+- A departing train swipes off the board and the trains behind slide up; newly
+  listed trains rise in from the bottom (respects reduced-motion settings)
 - Auto-refresh every minute, paused while the tab is hidden; manual refresh button
 - Delay and special-service-arrangement banners straight from the API
 - Shareable URLs via the hash, e.g. `#TSY/AEL` (station, then line), plus

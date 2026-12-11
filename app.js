@@ -86,8 +86,8 @@ const STR = {
   to:          ["To ", "往"],
   departing:   ["Departing", "即將開出"],
   platform:    ["Platform", "號月台"],
-  dep:         ["Dep ", ""],      // tc renders as "17:01 開出"
-  depSuffix:   ["", " 開出"],
+  departsIn:   ["Departs in", "分鐘後"],   // labels for the two numbers on a card
+  departsAt:   ["Departs at", "開出時間"],
   viaRac:      ["via Racecourse", "經馬場"],
   arrival:     ["Arrival", "到站"],
   loading:     ["Loading…", "載入中…"],
@@ -106,6 +106,9 @@ const STR = {
 
 const API = "https://rt.data.gov.hk/v1/transport/mtr/getSchedule.php";
 const REFRESH_MS = 60000;
+const DEPART_HOLD_MS = 8000;   // "Departing" shows this long before the card swipes off
+const EXIT_MS = 380;           // keep in step with the swipe-off animation
+const MATCH_MS = 90000;        // an ETA may drift this far and still be the same train
 const STORE_KEY = "hknexttrain.state.v1";
 
 /* Every station code -> names and the lines serving it. Destination codes may
@@ -237,6 +240,19 @@ function dirLabel(dir, trains) {
   return codes.map(stationName).join(" / ");
 }
 
+const visibleDirs = () => ["UP", "DOWN"].filter((d) => !dirHidden(d));
+const trainKey = (t) => t.time + t.dest;
+const mixes = (trains) => new Set(trains.map((t) => t.dest)).size > 1;
+
+/* Trains still to depart from a direction, nearest first. One that left more
+ * than a moment ago is dropped even while the API still lists it. */
+function upcoming(dir) {
+  const cutoff = serverNow() - DEPART_HOLD_MS;
+  return state.trains[dir]
+    .filter((t) => t.time && t.dest !== state.sta && parseHKT(t.time) >= cutoff)
+    .sort((a, b) => Number(a.seq) - Number(b.seq));
+}
+
 function badge(text, cls) {
   const s = document.createElement("span");
   s.className = "badge" + (cls ? " " + cls : "");
@@ -244,23 +260,45 @@ function badge(text, cls) {
   return s;
 }
 
-function trainCard(t, showDest) {
-  const card = document.createElement("article");
-  card.className = "card";
-  card.dataset.eta = String(parseHKT(t.time));
+/* The board is one grid: a column per direction, rows 1–2 its headings. */
+function place(el, col, row) {
+  el.dataset.col = col;
+  el.style.gridColumn = col;
+  el.style.gridRow = row;
+  // a departing card swipes off towards the nearer edge of the board
+  el.style.setProperty("--exit", col === 1 ? "-115%" : "115%");
+}
 
+/* Small labels for the two numbers on the cards below. */
+function subHead(col) {
+  const s = document.createElement("div");
+  s.className = "colSub";
+  s.innerHTML = "<span></span><span></span>";
+  s.children[0].textContent = T("departsIn");
+  s.children[1].textContent = T("departsAt");
+  place(s, col, 2);
+  return s;
+}
+
+/* Card contents: countdown and departure time on one row, then the details. */
+function fillCard(card, t, showDest) {
   const cd = document.createElement("div");
   cd.className = "countdown";
   cd.textContent = fmtCountdown(Number(card.dataset.eta) - serverNow());
-  card.appendChild(cd);
+
+  const time = document.createElement("div");
+  time.className = "time";
+  time.textContent = t.time.slice(11, 16);
+
+  const row = document.createElement("div");
+  row.className = "timeRow";
+  row.append(cd, time);
 
   // Only when the column mixes destinations; its heading names the direction.
-  if (showDest) {
-    const dest = document.createElement("div");
-    dest.className = "dest";
-    dest.textContent = T("to") + stationName(t.dest);
-    card.appendChild(dest);
-  }
+  const dest = document.createElement("div");
+  dest.className = "dest";
+  dest.textContent = T("to") + stationName(t.dest);
+  dest.hidden = !showDest;
 
   const meta = document.createElement("div");
   meta.className = "meta";
@@ -270,26 +308,36 @@ function trainCard(t, showDest) {
       : `${T("platform")} ${t.plat || "—"}`));
   if (state.line === "EAL" && t.route === "RAC") meta.appendChild(badge(T("viaRac"), "soft"));
   if (state.line === "EAL" && t.timetype === "A") meta.appendChild(badge(T("arrival"), "soft"));
-  meta.appendChild(badge(`${T("dep")}${t.time.slice(11, 16)}${T("depSuffix")}`, "time"));
-  card.appendChild(meta);
+  card.replaceChildren(row, dest, meta);
+}
+
+function trainCard(t, showDest) {
+  const card = document.createElement("article");
+  card.className = "card";
+  card.dataset.key = trainKey(t);
+  card.dataset.dest = t.dest;
+  card.dataset.eta = parseHKT(t.time);
+  fillCard(card, t, showDest);
   return card;
 }
 
-function emptyCard(title, sub) {
+function emptyCard(title, sub, col) {
   const d = document.createElement("div");
   d.className = "empty";
   d.innerHTML = `<div class="emptyTitle"></div><div class="emptySub"></div>`;
   d.querySelector(".emptyTitle").textContent = title;
   d.querySelector(".emptySub").textContent = sub || "";
+  if (col) place(d, col, 3);
   return d;
 }
 
 /* One column per direction that departs from this station. */
 function renderBoard() {
   document.documentElement.style.setProperty("--line", LINES[state.line].color);
-  const dirs = ["UP", "DOWN"].filter((d) => !dirHidden(d));
+  const dirs = visibleDirs();
   const columns = state.ok && dirs.length > 0;
   els.board.className = "board" + (dirs.length < 2 ? " single" : "") + (columns ? "" : " flat");
+  els.board.dataset.shape = columns ? "c" + dirs.join("") : "flat";
   els.board.innerHTML = "";
 
   if (!columns) {
@@ -298,25 +346,100 @@ function renderBoard() {
       state.message || (state.ok ? T("noTrainsSub") : undefined)));
     return;
   }
-
-  for (const dir of dirs) {
-    const trains = state.trains[dir]
-      .filter((t) => t.time && t.dest !== state.sta)
-      .sort((a, b) => Number(a.seq) - Number(b.seq));
-
-    const h = document.createElement("h2");
-    h.className = "colHead";
-    h.textContent = T("to") + dirLabel(dir, trains);
-    els.board.appendChild(h);
-
-    const cards = document.createElement("div");
-    cards.className = "cards";
-    if (!trains.length) cards.appendChild(emptyCard(T("noTrains"), T("noTrainsSub")));
-    const multiDest = new Set(trains.map((t) => t.dest)).size > 1;
-    for (const t of trains) cards.appendChild(trainCard(t, multiDest));
-    els.board.appendChild(cards);
-  }
+  dirs.forEach((dir, i) => {
+    const col = i + 1;
+    const trains = upcoming(dir);
+    const head = document.createElement("h2");
+    head.className = "colHead";
+    head.textContent = T("to") + dirLabel(dir, trains);
+    place(head, col, 1);
+    els.board.append(head, subHead(col));
+    if (!trains.length) els.board.appendChild(emptyCard(T("noTrains"), T("noTrainsSub"), col));
+    trains.forEach((t, idx) => {
+      const card = trainCard(t, mixes(trains));
+      card.dataset.idx = idx;
+      place(card, col, 3 + idx);
+      els.board.appendChild(card);
+    });
+    markNext(col);
+  });
   tickCountdowns();
+}
+
+/* Fresh data for the same columns: keep the cards that are still listed, so a
+ * departed one can swipe off and a newly listed one slide in. */
+function updateBoard() {
+  const dirs = visibleDirs();
+  if ((state.ok && dirs.length ? "c" + dirs.join("") : "flat") !== els.board.dataset.shape) return renderBoard();
+
+  dirs.forEach((dir, i) => {
+    const col = i + 1;
+    const trains = upcoming(dir);
+    els.board.querySelector(`.colHead[data-col="${col}"]`).textContent = T("to") + dirLabel(dir, trains);
+
+    const listed = [...els.board.querySelectorAll(`.card[data-col="${col}"]`)];
+    const used = new Set();
+    trains.forEach((t, idx) => {
+      const eta = parseHKT(t.time);
+      let card = listed.find((c) => !used.has(c) && c.dataset.key === trainKey(t));
+      if (!card) card = listed.find((c) => !used.has(c)   // same train, revised ETA
+        && c.dataset.dest === t.dest && Math.abs(Number(c.dataset.eta) - eta) <= MATCH_MS);
+      if (!card) card = enterCard(t, mixes(trains));
+      else if (card.classList.contains("out")) return;   // already swiping off
+      used.add(card);
+      card.dataset.key = trainKey(t);
+      card.dataset.eta = eta;
+      card.dataset.idx = idx;
+      fillCard(card, t, mixes(trains));
+      place(card, col, 3 + idx);
+    });
+    for (const c of listed) if (!used.has(c)) startExit(c);
+
+    const empty = els.board.querySelector(`.empty[data-col="${col}"]`);
+    if (trains.length) empty?.remove();
+    else if (!empty) els.board.appendChild(emptyCard(T("noTrains"), T("noTrainsSub"), col));
+    markNext(col);
+  });
+  tickCountdowns();
+}
+
+const columnCards = (col) => [...els.board.querySelectorAll(`.card[data-col="${col}"]:not(.out)`)]
+  .sort((a, b) => Number(a.dataset.idx) - Number(b.dataset.idx));
+
+/* The nearest train of a column is the highlighted one. */
+function markNext(col) {
+  columnCards(col).forEach((c, i) => c.classList.toggle("next", i === 0));
+}
+
+/* A newly listed train rises in at the foot of its column. */
+function enterCard(t, showDest) {
+  const card = trainCard(t, showDest);
+  card.classList.add("in");
+  card.addEventListener("animationend", () => card.classList.remove("in"), { once: true });
+  els.board.appendChild(card);
+  return card;
+}
+
+/* Swipe a departed train off the board. */
+function startExit(card) {
+  if (card.classList.contains("out")) return;
+  const col = Number(card.dataset.col);
+  card.classList.remove("next");
+  card.classList.add("out");
+  markNext(col);
+  setTimeout(() => { card.remove(); stack(col); }, EXIT_MS);
+}
+
+/* Close the gap a removed card left, sliding the rest of its column up. */
+function stack(col) {
+  const cards = columnCards(col);
+  const tops = cards.map((c) => c.offsetTop);   // layout position, unlike a transform
+  cards.forEach((c, i) => { c.dataset.idx = i; place(c, col, 3 + i); });
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  cards.forEach((c, i) => {
+    const dy = tops[i] - c.offsetTop;
+    if (dy) c.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 320, easing: "ease-out" });
+  });
 }
 
 function tickCountdowns() {
@@ -324,10 +447,9 @@ function tickCountdowns() {
   for (const cd of els.board.querySelectorAll(".countdown")) {
     const card = cd.closest(".card");
     const remaining = Number(card.dataset.eta) - now;
-    const v = fmtCountdown(remaining);
-    cd.textContent = v;
-    cd.classList.toggle("now", v === T("departing"));
-    card.classList.toggle("gone", remaining < -30000);
+    cd.textContent = fmtCountdown(remaining);
+    cd.classList.toggle("now", remaining <= 0);
+    if (remaining < -DEPART_HOLD_MS) startExit(card);
   }
 }
 
@@ -417,7 +539,7 @@ async function fetchSchedule(manual) {
     state.ok = json.status === 1 || !!(entry.UP || entry.DOWN);
     state.message = json.status !== 1 ? (json.message || "") : "";
 
-    renderBoard();
+    updateBoard();
     renderBanners();
     renderStatus();
     restartProgress();
