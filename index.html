@@ -27,10 +27,11 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 5V1L7 6l5 5V7a5 5 0 1 1-5 5H5a7 7 0 1 0 7-7z"/></svg>
       </button>
     </div>
-    <label class="staRow">
-      <span class="staLabel">Station</span>
-      <select id="station" aria-label="Station"></select>
-    </label>
+    <div class="staRow">
+      <span id="staLabel" class="staLabel">Station</span>
+      <button id="station" class="staPick" type="button" aria-labelledby="staLabel staValue"
+              aria-haspopup="dialog" aria-expanded="false"><span id="staValue"></span></button>
+    </div>
     <nav id="lineChips" class="chips" aria-label="Lines serving this station"></nav>
     <div class="refreshTrack" aria-hidden="true"><i id="refreshProgress"></i></div>
   </header>
@@ -42,6 +43,24 @@
     <span id="statusText">Loading…</span>
     <span class="statusMeta">data.gov.hk Next Train API · unofficial</span>
   </footer>
+
+  <!-- station picker: the whole list under a search box -->
+  <div id="stationPicker" class="picker" hidden>
+    <div id="stationPickerBox" class="pickerBox" role="dialog" aria-modal="true" aria-label="Choose a station">
+      <div class="pickerBar">
+        <div class="pickerSearch">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></svg>
+          <input id="stationSearch" type="search" inputmode="search" role="combobox" aria-expanded="true"
+                 aria-controls="stationList" aria-autocomplete="list" placeholder="Search stations"
+                 autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="search">
+          <button id="pickerClear" class="pickerClear" type="button" aria-label="Clear search" hidden>×</button>
+        </div>
+        <button id="pickerCancel" class="pickerCancel" type="button">Cancel</button>
+      </div>
+      <ul id="stationList" class="pickerList" role="listbox" aria-label="Station"></ul>
+      <p id="pickerEmpty" class="pickerEmpty" hidden>No matching station</p>
+    </div>
+  </div>
 
   <script src="app.js"></script>
 </body>

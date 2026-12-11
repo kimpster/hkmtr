@@ -81,6 +81,11 @@ const STR = {
   pageTitle:   ["HK Next Train — Live MTR arrivals", "港鐵下一班車 — 實時到站時間"],
   appTitle:    ["Next Train", "下一班車"],
   station:     ["Station", "車站"],
+  searchSta:   ["Search stations", "搜尋車站"],
+  chooseSta:   ["Choose a station", "選擇車站"],
+  cancel:      ["Cancel", "取消"],
+  clearSearch: ["Clear search", "清除搜尋"],
+  noMatch:     ["No matching station", "找不到相符車站"],
   linesNav:    ["Lines serving this station", "經此站的路綫"],
   refreshNow:  ["Refresh now", "立即刷新"],
   to:          ["To ", "往"],
@@ -123,10 +128,13 @@ const lineServes = (line, sta) => stationLines(sta).includes(line);
 
 const $ = (sel) => document.querySelector(sel);
 const els = {
-  station: $("#station"), chips: $("#lineChips"), board: $("#board"),
+  station: $("#station"), staValue: $("#staValue"), chips: $("#lineChips"), board: $("#board"),
   banners: $("#banners"), statusText: $("#statusText"),
   refresh: $("#refresh"), progress: $("#refreshProgress"),
   langEn: $("#langEn"), langTc: $("#langTc"), staLabel: $(".staLabel"),
+  picker: $("#stationPicker"), pickerBox: $("#stationPickerBox"), search: $("#stationSearch"),
+  pickerClear: $("#pickerClear"), pickerCancel: $("#pickerCancel"),
+  pickerList: $("#stationList"), pickerEmpty: $("#pickerEmpty"),
 };
 
 const state = {
@@ -194,18 +202,21 @@ function restoreState() {
 
 /* ---------- rendering ---------- */
 
-function renderStations() {
-  const tc = state.lang === "tc";
-  const codes = Object.keys(STATIONS).sort((a, b) =>
-    stationName(a).localeCompare(stationName(b), tc ? "zh-Hant" : "en"));
-  els.station.innerHTML = "";
-  for (const code of codes) {
-    const o = document.createElement("option");
-    o.value = code;
-    o.textContent = stationName(code);
-    els.station.append(o);
+let codesLang = "", codesSorted = [];   // the list below, kept per language
+
+/* Every station, alphabetical in the UI language. */
+function stationCodes() {
+  if (codesLang !== state.lang) {
+    codesLang = state.lang;
+    codesSorted = Object.keys(STATIONS).sort((a, b) =>
+      stationName(a).localeCompare(stationName(b), state.lang === "tc" ? "zh-Hant" : "en"));
   }
-  els.station.value = state.sta;
+  return codesSorted;
+}
+
+/* The station field in the header, which opens the picker. */
+function renderStationField() {
+  els.staValue.textContent = stationName(state.sta);
 }
 
 /* Only the lines that serve the chosen station. */
@@ -518,12 +529,17 @@ function applyLang() {
   document.querySelector("h1").textContent = T("appTitle");
   els.staLabel.textContent = T("station");
   els.chips.setAttribute("aria-label", T("linesNav"));
-  els.station.setAttribute("aria-label", T("station"));
+  els.pickerBox.setAttribute("aria-label", T("chooseSta"));
+  els.pickerList.setAttribute("aria-label", T("station"));
+  els.search.placeholder = T("searchSta");
+  els.pickerClear.setAttribute("aria-label", T("clearSearch"));
+  els.pickerCancel.textContent = T("cancel");
+  els.pickerEmpty.textContent = T("noMatch");
   els.refresh.setAttribute("aria-label", T("refreshNow"));
   els.refresh.title = T("refreshNow");
   els.langEn.classList.toggle("active", !tc);
   els.langTc.classList.toggle("active", tc);
-  renderStations();
+  renderStationField();
   renderChips();
   renderBoard();
   renderBanners();
@@ -595,15 +611,173 @@ function reloadBoard() {
   fetchSchedule(false);
 }
 
-/* ---------- wiring ---------- */
+/* ---------- station picker: scroll the list, or type to search ---------- */
 
-els.station.addEventListener("change", () => {
-  state.sta = els.station.value;
+let activeRow = -1;     // highlighted row; Enter picks it
+
+/* Stations matching the typed text, best matches first. The English name, the
+ * Chinese name and the station code are all searched, so "tsing", "青衣" and
+ * "tsy" each find Tsing Yi, and "tst" finds Tsim Sha Tsui by its initials. */
+function matchStations(q) {
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const codes = stationCodes();
+  if (!terms.length) return codes;
+  const text = terms.join(" ");
+  const hits = [];
+  for (const [i, code] of codes.entries()) {
+    const s = STATIONS[code];
+    const en = s.en.toLowerCase(), tc = s.tc, lc = code.toLowerCase();
+    const words = en.split(" "), ini = words.map((w) => w[0]).join("");
+    // every word typed has to appear in a name, or start the code or the initials
+    if (!terms.every((t) => en.includes(t) || tc.includes(t) || lc.startsWith(t) || ini.startsWith(t))) continue;
+    let rank = 3;                                       // inside a name
+    if (words.some((w) => w.startsWith(text))) rank = 2;   // at the start of a word
+    if (en.startsWith(text) || tc.startsWith(text) || lc.startsWith(text)
+        || ini.startsWith(text)) rank = 1;             // at the start of the name, code or initials
+    hits.push([rank, i]);
+  }
+  hits.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  return hits.map(([, i]) => codes[i]);
+}
+
+/* The list for the text typed so far. */
+function renderPicker() {
+  const rows = matchStations(els.search.value).map((code) => {
+    const li = document.createElement("li");
+    li.id = "sta-" + code;
+    li.dataset.code = code;
+    li.setAttribute("role", "option");
+    const text = document.createElement("span");
+    const name = document.createElement("span");
+    name.className = "staName";
+    name.textContent = stationName(code);
+    const lines = document.createElement("span");
+    lines.className = "staLines";
+    for (const l of stationLines(code)) {
+      const dot = document.createElement("i");
+      dot.style.setProperty("--line", LINES[l].color);
+      const line = document.createElement("span");
+      line.textContent = lineName(l);
+      lines.append(dot, line);
+    }
+    text.append(name, lines);
+    li.append(text);
+    // a tick on the station already shown
+    if (code === state.sta)
+      li.insertAdjacentHTML("beforeend",
+        '<svg class="staTick" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg>');
+    return li;
+  });
+  els.pickerList.replaceChildren(...rows);
+  els.pickerEmpty.hidden = rows.length > 0;
+  setActiveRow(activeRow);
+}
+
+/* Highlight a row (wrapping round the ends) and scroll it into view. */
+function setActiveRow(i) {
+  const rows = els.pickerList.children, list = els.pickerList;
+  if (!rows.length) {
+    activeRow = -1;
+    els.search.removeAttribute("aria-activedescendant");
+    return;
+  }
+  activeRow = (i + rows.length) % rows.length;
+  for (let k = 0; k < rows.length; k++) {
+    rows[k].classList.toggle("active", k === activeRow);
+    rows[k].setAttribute("aria-selected", k === activeRow);
+  }
+  els.search.setAttribute("aria-activedescendant", rows[activeRow].id);
+  const row = rows[activeRow], top = row.offsetTop, bottom = top + row.offsetHeight;
+  if (top < list.scrollTop) list.scrollTop = top - 6;
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight + 6;
+}
+
+/* A phone's keyboard covers the bottom of the screen: keep the picker on the
+ * part that is still visible. */
+function fitPicker() {
+  if (els.picker.hidden || !window.visualViewport) return;
+  els.picker.style.top = `${window.visualViewport.offsetTop}px`;
+  els.picker.style.height = `${window.visualViewport.height}px`;
+  setActiveRow(activeRow);   // the list is shorter now: bring the highlighted row back
+}
+
+function onSearch() {
+  activeRow = 0;
+  els.pickerList.scrollTop = 0;
+  els.pickerClear.hidden = !els.search.value;
+  renderPicker();
+}
+
+function openPicker() {
+  activeRow = stationCodes().indexOf(state.sta);
+  els.picker.hidden = false;
+  els.station.setAttribute("aria-expanded", "true");
+  // nothing behind the picker can be tapped or read until it closes
+  for (const el of document.body.children) el.inert = el !== els.picker;
+  els.search.value = "";
+  els.pickerClear.hidden = true;
+  renderPicker();
+  fitPicker();
+  // start the list on the station being shown
+  const row = els.pickerList.children[activeRow], list = els.pickerList;
+  if (row) list.scrollTop = row.offsetTop - list.clientHeight / 2 + row.offsetHeight / 2;
+  els.search.focus({ preventScroll: true });
+}
+
+function closePicker() {
+  if (els.picker.hidden) return;
+  els.picker.hidden = true;
+  els.search.value = "";
+  els.station.setAttribute("aria-expanded", "false");
+  for (const el of document.body.children) el.inert = false;
+  els.station.focus({ preventScroll: true });
+}
+
+function chooseStation(code) {
+  closePicker();
+  if (code === state.sta) return;
+  state.sta = code;
   // Keep the current line if it also serves the new station.
   if (!lineServes(state.line, state.sta)) state.line = stationLines(state.sta)[0];
+  renderStationField();
   renderChips();
   reloadBoard();
+}
+
+/* ---------- wiring ---------- */
+
+els.station.addEventListener("click", openPicker);
+els.pickerList.addEventListener("click", (e) => {
+  const row = e.target.closest("li[data-code]");
+  if (row) chooseStation(row.dataset.code);
 });
+els.picker.addEventListener("click", (e) => { if (e.target === els.picker) closePicker(); });   // the dimmed page
+els.pickerCancel.addEventListener("click", closePicker);
+els.pickerClear.addEventListener("click", () => {
+  els.search.value = "";
+  onSearch();
+  els.search.focus();
+});
+
+/* Every keystroke filters the list, including while an input method is still
+ * choosing a word: Android keyboards compose even plain English text. */
+els.search.addEventListener("input", onSearch);
+
+els.picker.addEventListener("keydown", (e) => {
+  // Enter and the arrows go to an input method while it is choosing a word
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "ArrowDown") { setActiveRow(activeRow + 1); e.preventDefault(); }
+  else if (e.key === "ArrowUp") { setActiveRow(activeRow - 1); e.preventDefault(); }
+  else if (e.key === "Enter" && e.target === els.search) {
+    const row = els.pickerList.children[activeRow];
+    if (row) chooseStation(row.dataset.code);
+    e.preventDefault();
+  }
+  else if (e.key === "Escape") closePicker();
+});
+
+/* The keyboard, and the browser's own toolbars, change the visible height. */
+for (const ev of ["resize", "scroll"]) window.visualViewport?.addEventListener(ev, fitPicker);
 
 els.refresh.addEventListener("click", () => fetchSchedule(true));
 

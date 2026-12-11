@@ -11,8 +11,9 @@ other station and the lines serving it become available to switch between.
 
 ## Features
 
-- Station-first: choose your station from all ~100 MTR stations; only the
-  lines serving it are offered
+- Station-first: pick your station from all 98 stations in a searchable list
+  (English name, Chinese name or station code); only the lines serving it are
+  offered
 - Two-column departure board, one column per direction, each headed by its
   destination; terminal stations show a single column
 - All 10 heavy-rail lines and every station code from the official
