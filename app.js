@@ -85,6 +85,7 @@ const STR = {
   refreshNow:  ["Refresh now", "立即刷新"],
   to:          ["To ", "往"],
   departing:   ["Departing", "即將開出"],
+  minutes:     ["min", "分鐘"],
   platform:    ["Platform", "號月台"],
   departsIn:   ["Departs in", "分鐘後"],   // labels for the two numbers on a card
   departsAt:   ["Departs at", "開出時間"],
@@ -154,10 +155,13 @@ function parseHKT(s) {
 }
 const serverNow = () => Date.now() - state.serverOffsetMs;
 
-function fmtCountdown(ms) {
-  if (ms <= 0) return T("departing");
-  const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+/* Minutes until departure, rounded up to match the clock: a train 1:50 away
+ * leaves in 2 min, one leaving this minute in 1. */
+function showRemaining(cd, ms) {
+  const mins = Math.ceil(ms / 60000);
+  cd.querySelector(".num").textContent = mins > 0 ? mins : T("departing");
+  cd.querySelector(".unit").hidden = mins <= 0;
+  cd.classList.toggle("now", mins <= 0);
 }
 
 /* ---------- state persistence ---------- */
@@ -274,25 +278,39 @@ function subHead(col) {
   const s = document.createElement("div");
   s.className = "colSub";
   s.innerHTML = "<span></span><span></span>";
-  s.children[0].textContent = T("departsIn");
-  s.children[1].textContent = T("departsAt");
+  s.children[0].textContent = T("departsAt");
+  s.children[1].textContent = T("departsIn");
   place(s, col, 2);
   return s;
 }
 
-/* Card contents: countdown and departure time on one row, then the details. */
-function fillCard(card, t, showDest) {
-  const cd = document.createElement("div");
-  cd.className = "countdown";
-  cd.textContent = fmtCountdown(Number(card.dataset.eta) - serverNow());
+/* Departure time. English reads as a 12-hour clock with AM/PM, so it cannot be
+ * mistaken for the minutes beside it; Chinese keeps the 24-hour timetable. */
+function fillTime(el, s) {
+  const h = Number(s.slice(11, 13)), m = s.slice(14, 16);
+  if (state.lang === "tc") { el.textContent = s.slice(11, 16); return; }
+  el.textContent = `${h % 12 || 12}:${m}`;
+  const half = document.createElement("span");
+  half.className = "meridiem";
+  half.textContent = h < 12 ? "AM" : "PM";
+  el.appendChild(half);
+}
 
+/* Card contents: departure time, then minutes until it leaves, then details. */
+function fillCard(card, t, showDest) {
   const time = document.createElement("div");
   time.className = "time";
-  time.textContent = t.time.slice(11, 16);
+  fillTime(time, t.time);
+
+  const cd = document.createElement("div");
+  cd.className = "countdown";
+  cd.innerHTML = '<span class="num"></span><span class="unit"></span>';
+  cd.lastChild.textContent = T("minutes");
+  showRemaining(cd, Number(card.dataset.eta) - serverNow());
 
   const row = document.createElement("div");
   row.className = "timeRow";
-  row.append(cd, time);
+  row.append(time, cd);
 
   // Only when the column mixes destinations; its heading names the direction.
   const dest = document.createElement("div");
@@ -447,8 +465,7 @@ function tickCountdowns() {
   for (const cd of els.board.querySelectorAll(".countdown")) {
     const card = cd.closest(".card");
     const remaining = Number(card.dataset.eta) - now;
-    cd.textContent = fmtCountdown(remaining);
-    cd.classList.toggle("now", remaining <= 0);
+    showRemaining(cd, remaining);
     if (remaining < -DEPART_HOLD_MS) startExit(card);
   }
 }

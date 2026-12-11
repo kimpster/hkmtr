@@ -22,8 +22,9 @@ other station and the lines serving it become available to switch between.
 - Live destination headings (e.g. *To Hong Kong*); where a direction mixes
   destinations (East Rail) each card names its own, including EAL extras:
   *via Racecourse* and arrival/departure indicators
-- Ticking countdowns that stay accurate against the server clock (handles
-  device clock skew and non-HK timezones), shown with the departure time at a
+- Each card leads with the departure time (12-hour clock with AM/PM in English,
+  24-hour in Chinese) beside the minutes until it leaves, counted against the
+  server clock (handles device clock skew and non-HK timezones), both at a
   matching size on identical cards; the next train in each direction stands out
   and later ones are quieter
 - A departing train swipes off the board and the trains behind slide up; newly
